@@ -22,26 +22,27 @@ if (!is_array($data)) {
     respond(400, ["message" => "JSON tidak valid"]);
 }
 
-$email = trim($data["email"] ?? "");
+$identifier = trim($data["email"] ?? ($data["phone"] ?? ""));
 $password = $data["password"] ?? "";
 
-if ($email === "" || !is_string($password) || $password === "") {
-    respond(422, ["message" => "Email dan password wajib diisi"]);
+if ($identifier === "" || !is_string($password) || $password === "") {
+    respond(422, ["message" => "Nomor handphone dan password wajib diisi"]);
 }
 
 try {
+    $phoneDigits = preg_replace('/^\+?62|^0/', '', $identifier);
     $stmt = $pdo->prepare(
         "SELECT id, full_name, email, phone, password, created_at
          FROM users
-         WHERE email = ?
+         WHERE phone LIKE ? OR email = ?
          LIMIT 1"
     );
 
-    $stmt->execute([$email]);
+    $stmt->execute(['%' . $phoneDigits, $identifier]);
     $user = $stmt->fetch();
 
     if (!$user || $password !== $user["password"]) {
-        respond(401, ["message" => "Email atau password salah"]);
+        respond(401, ["message" => "Nomor handphone atau password salah"]);
     }
 
     // Jangan kirim password ke Android.

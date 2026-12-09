@@ -38,7 +38,11 @@ btn.addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || "Gagal membuat sesi.");
 
-    window.location.href = "lengkapi-data.php";
+    if (data.is_complete) {
+      window.location.href = "beranda.php";
+    } else {
+      window.location.href = "lengkapi-data.php";
+    }
   } catch (e) {
     if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") {
       setLoading(false);

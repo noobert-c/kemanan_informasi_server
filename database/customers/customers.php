@@ -37,7 +37,7 @@ try {
             if ($id > 0) {
                 // Ambil satu customer milik user
                 $stmt = $pdo->prepare(
-                    "SELECT id, google_id, user_id, name, phone, created_at
+                    "SELECT id, user_id, name, phone, created_at
                      FROM customers
                      WHERE id = :id AND user_id = :user_id"
                 );
@@ -63,7 +63,7 @@ try {
 
             // Ambil semua customer milik user
             $stmt = $pdo->prepare(
-                "SELECT id, google_id, user_id, name, phone, created_at
+                "SELECT id, user_id, name, phone, created_at
                  FROM customers
                  WHERE user_id = :user_id
                  ORDER BY id DESC"
@@ -83,7 +83,6 @@ try {
         // =========================
         case "POST":
             $user_id = (int) ($input["user_id"] ?? 0);
-            $google_id = trim($input["google_id"] ?? "");
             $name = trim($input["name"] ?? "");
             $phone = trim($input["phone"] ?? "");
 
@@ -105,19 +104,16 @@ try {
                 ]);
             }
 
-            // google_id bersifat opsional
-            $google_id = $google_id !== "" ? $google_id : null;
             $phone = $phone !== "" ? $phone : null;
 
             $stmt = $pdo->prepare(
                 "INSERT INTO customers
-                    (google_id, user_id, name, phone)
+                    (user_id, name, phone)
                  VALUES
-                    (:google_id, :user_id, :name, :phone)"
+                    (:user_id, :name, :phone)"
             );
 
             $stmt->execute([
-                ":google_id" => $google_id,
                 ":user_id" => $user_id,
                 ":name" => $name,
                 ":phone" => $phone
@@ -127,7 +123,6 @@ try {
                 "message" => "Customer berhasil ditambahkan",
                 "data" => [
                     "id" => (int) $pdo->lastInsertId(),
-                    "google_id" => $google_id,
                     "user_id" => $user_id,
                     "name" => $name,
                     "phone" => $phone
@@ -154,8 +149,6 @@ try {
                 ]);
             }
 
-            $google_id = trim($input["google_id"] ?? "");
-            $google_id = $google_id !== "" ? $google_id : null;
             $phone = $phone !== "" ? $phone : null;
 
             // Pastikan customer milik user tersebut
@@ -177,14 +170,12 @@ try {
 
             $stmt = $pdo->prepare(
                 "UPDATE customers
-                 SET google_id = :google_id,
-                     name = :name,
+                 SET name = :name,
                      phone = :phone
                  WHERE id = :id AND user_id = :user_id"
             );
 
             $stmt->execute([
-                ":google_id" => $google_id,
                 ":name" => $name,
                 ":phone" => $phone,
                 ":id" => $id,

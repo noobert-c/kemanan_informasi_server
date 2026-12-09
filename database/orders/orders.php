@@ -6,33 +6,63 @@ header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization");
 
-require_once "db.php";
+require_once "../db.php";
 
 $method = $_SERVER["REQUEST_METHOD"];
 $input = json_decode(file_get_contents("php://input"), true);
 
+// Handle preflight request
 if ($method === "OPTIONS") {
     http_response_code(200);
     exit;
 }
 
-function respond($status, $data)
+/**
+ * Mengirim response JSON.
+ */
+function respond($statusCode, $response)
 {
-    http_response_code($status);
-    echo json_encode($data, JSON_UNESCAPED_UNICODE);
+    http_response_code($statusCode);
+    echo json_encode($response);
     exit;
 }
 
-function validId($value)
+/**
+ * Validasi ID integer positif.
+ */
+function validateId($value)
 {
     $id = filter_var($value, FILTER_VALIDATE_INT);
 
-    return $id !== false && $id !== null && $id > 0
-        ? $id
-        : false;
+    if ($id === false || $id === null || $id < 1) {
+        return false;
+    }
+
+    return (int) $id;
 }
 
-function validateOrderInput($input, $requireId = false)
+/**
+ * Validasi format DATETIME MySQL: YYYY-MM-DD HH:MM:SS.
+ */
+function validateDateTime($value)
+{
+    if (!is_string($value)) {
+        return false;
+    }
+
+    $date = DateTime::createFromFormat(
+        '!Y-m-d H:i:s',
+        $value
+    );
+
+    return $date !== false
+        && $date->format('Y-m-d H:i:s') === $value;
+}
+
+/**
+ * Validasi input pesanan.
+ */
+function validateOrderInput($input, $pdo)
 {
     if (!is_array($input)) {
         respond(400, [
@@ -41,58 +71,34 @@ function validateOrderInput($input, $requireId = false)
         ]);
     }
 
-    $id = null;
-
-    if ($requireId) {
-        $id = validId($input["id"] ?? null);
-
-        if ($id === false) {
-            respond(400, [
-                "success" => false,
-                "message" => "ID pesanan tidak valid"
-            ]);
-        }
-    }
-
     $orderCode = trim($input["order_code"] ?? "");
+    $customerId = validateId($input["customer_id"] ?? null);
+    $createdBy = validateId($input["created_by"] ?? null);
 
-    $customerId = validId($input["customer_id"] ?? null);
-    $createdBy = validId($input["created_by"] ?? null);
-
-    $description = $input["description"] ?? null;
     $receivedAt = $input["received_at"] ?? null;
-    $readyAt = $input["ready_at"] ?? null;
     $completedAt = $input["completed_at"] ?? null;
 
-    $totalAmount = $input["total_amount"] ?? 0;
     $paymentStatus = $input["payment_status"] ?? "unpaid";
     $needsDelivery = $input["needs_delivery"] ?? false;
 
-    if (
-        $orderCode === "" ||
-        strlen($orderCode) > 50 ||
-        $customerId === false ||
-        $createdBy === false
-    ) {
+    // Validasi kode pesanan
+    if ($orderCode === "" || mb_strlen($orderCode) > 50) {
         respond(400, [
             "success" => false,
-            "message" => "Kode pesanan, customer_id, dan created_by wajib valid"
+            "message" => "Kode pesanan wajib diisi dan maksimal 50 karakter"
         ]);
     }
 
-    if (
-        !is_numeric($totalAmount) ||
-        !is_finite((float) $totalAmount) ||
-        (float) $totalAmount < 0 ||
-        (float) $totalAmount > 9999999999.99
-    ) {
+    // Validasi customer dan user
+    if ($customerId === false || $createdBy === false) {
         respond(400, [
             "success" => false,
-            "message" => "total_amount tidak valid"
+            "message" => "Customer ID atau created_by tidak valid"
         ]);
     }
 
-    $allowedStatuses = [
+    // Validasi status pembayaran
+    $allowedPaymentStatuses = [
         "unpaid",
         "partial",
         "paid",
@@ -101,83 +107,62 @@ function validateOrderInput($input, $requireId = false)
 
     if (
         !is_string($paymentStatus) ||
-        !in_array($paymentStatus, $allowedStatuses, true)
+        !in_array($paymentStatus, $allowedPaymentStatuses, true)
     ) {
         respond(400, [
             "success" => false,
-            "message" => "payment_status tidak valid",
-            "allowed" => $allowedStatuses
+            "message" => "Status pembayaran tidak valid"
         ]);
     }
 
-    // Terima boolean JSON atau angka/string 0 dan 1.
-    if (is_bool($needsDelivery)) {
-        $needsDelivery = $needsDelivery ? 1 : 0;
-    } elseif (
-        $needsDelivery === 0 ||
-        $needsDelivery === 1 ||
-        $needsDelivery === "0" ||
-        $needsDelivery === "1"
+    // Validasi needs_delivery
+    if (
+        !in_array($needsDelivery, [true, false, 0, 1, "0", "1"], true)
     ) {
-        $needsDelivery = (int) $needsDelivery;
-    } else {
         respond(400, [
             "success" => false,
-            "message" => "needs_delivery harus berupa boolean atau 0/1"
+            "message" => "needs_delivery harus berupa boolean"
         ]);
     }
 
-    if ($description !== null && !is_string($description)) {
+    $needsDelivery = in_array(
+        $needsDelivery,
+        [true, 1, "1"],
+        true
+    );
+
+    // received_at boleh tidak dikirim saat POST,
+    // sehingga database menggunakan CURRENT_TIMESTAMP.
+    if ($receivedAt === "") {
+        $receivedAt = null;
+    }
+
+    if (
+        $receivedAt !== null &&
+        !validateDateTime($receivedAt)
+    ) {
         respond(400, [
             "success" => false,
-            "message" => "description harus berupa teks atau null"
+            "message" => "Format received_at harus YYYY-MM-DD HH:MM:SS"
         ]);
     }
 
-    foreach (
-        [
-            "received_at" => $receivedAt,
-            "ready_at" => $readyAt,
-            "completed_at" => $completedAt
-        ] as $field => $date
+    // completed_at boleh NULL
+    if ($completedAt === "") {
+        $completedAt = null;
+    }
+
+    if (
+        $completedAt !== null &&
+        !validateDateTime($completedAt)
     ) {
-        if ($date !== null && !validDateTime($date)) {
-            respond(400, [
-                "success" => false,
-                "message" => "$field harus berformat YYYY-MM-DD HH:MM:SS"
-            ]);
-        }
+        respond(400, [
+            "success" => false,
+            "message" => "Format completed_at harus YYYY-MM-DD HH:MM:SS atau NULL"
+        ]);
     }
 
-    return [
-        "id" => $id,
-        "order_code" => $orderCode,
-        "customer_id" => $customerId,
-        "created_by" => $createdBy,
-        "description" => $description,
-        "received_at" => $receivedAt,
-        "ready_at" => $readyAt,
-        "completed_at" => $completedAt,
-        "total_amount" => number_format((float) $totalAmount, 2, ".", ""),
-        "payment_status" => $paymentStatus,
-        "needs_delivery" => $needsDelivery
-    ];
-}
-
-function validDateTime($value)
-{
-    if (!is_string($value)) {
-        return false;
-    }
-
-    $date = DateTime::createFromFormat("!Y-m-d H:i:s", $value);
-
-    return $date !== false &&
-        $date->format("Y-m-d H:i:s") === $value;
-}
-
-function checkOrderRelations($pdo, $customerId, $createdBy)
-{
+    // Pastikan customer tersedia
     $stmt = $pdo->prepare(
         "SELECT id FROM customers WHERE id = ?"
     );
@@ -190,6 +175,7 @@ function checkOrderRelations($pdo, $customerId, $createdBy)
         ]);
     }
 
+    // Pastikan user tersedia
     $stmt = $pdo->prepare(
         "SELECT id FROM users WHERE id = ?"
     );
@@ -201,41 +187,31 @@ function checkOrderRelations($pdo, $customerId, $createdBy)
             "message" => "User pembuat pesanan tidak ditemukan"
         ]);
     }
+
+    return [
+        "order_code" => $orderCode,
+        "customer_id" => $customerId,
+        "created_by" => $createdBy,
+        "received_at" => $receivedAt,
+        "completed_at" => $completedAt,
+        "payment_status" => $paymentStatus,
+        "needs_delivery" => $needsDelivery ? 1 : 0
+    ];
 }
 
 try {
     switch ($method) {
 
         // ==========================================
-        // GET: AMBIL PESANAN
+        // GET: AMBIL SEMUA PESANAN / BERDASARKAN ID
         // ==========================================
         case "GET":
 
-            $sql = "
-                SELECT
-                    o.id,
-                    o.order_code,
-                    o.customer_id,
-                    c.name AS customer_name,
-                    c.phone AS customer_phone,
-                    o.created_by,
-                    o.description,
-                    o.received_at,
-                    o.ready_at,
-                    o.completed_at,
-                    o.total_amount,
-                    o.payment_status,
-                    o.needs_delivery
-                FROM orders o
-                INNER JOIN customers c ON c.id = o.customer_id
-                INNER JOIN users u ON u.id = o.created_by
-            ";
-
-            $conditions = [];
+            $where = [];
             $params = [];
 
             if (isset($_GET["id"])) {
-                $id = validId($_GET["id"]);
+                $id = validateId($_GET["id"]);
 
                 if ($id === false) {
                     respond(400, [
@@ -244,45 +220,65 @@ try {
                     ]);
                 }
 
-                $conditions[] = "o.id = ?";
+                $where[] = "o.id = ?";
                 $params[] = $id;
             }
 
             if (isset($_GET["order_code"])) {
-                $conditions[] = "o.order_code = ?";
+                $where[] = "o.order_code = ?";
                 $params[] = trim($_GET["order_code"]);
             }
 
             if (isset($_GET["customer_id"])) {
-                $customerId = validId($_GET["customer_id"]);
+                $customerId = validateId($_GET["customer_id"]);
 
                 if ($customerId === false) {
                     respond(400, [
                         "success" => false,
-                        "message" => "customer_id tidak valid"
+                        "message" => "Customer ID tidak valid"
                     ]);
                 }
 
-                $conditions[] = "o.customer_id = ?";
+                $where[] = "o.customer_id = ?";
                 $params[] = $customerId;
             }
 
             if (isset($_GET["created_by"])) {
-                $createdBy = validId($_GET["created_by"]);
+                $createdBy = validateId($_GET["created_by"]);
 
                 if ($createdBy === false) {
                     respond(400, [
                         "success" => false,
-                        "message" => "created_by tidak valid"
+                        "message" => "Created_by tidak valid"
                     ]);
                 }
 
-                $conditions[] = "o.created_by = ?";
+                $where[] = "o.created_by = ?";
                 $params[] = $createdBy;
             }
 
             if (isset($_GET["payment_status"])) {
-                $conditions[] = "o.payment_status = ?";
+                $allowedPaymentStatuses = [
+                    "unpaid",
+                    "partial",
+                    "paid",
+                    "refunded"
+                ];
+
+                if (
+                    !in_array(
+                        $_GET["payment_status"],
+                        $allowedPaymentStatuses,
+                        true
+                    )
+                ) {
+                    respond(400, [
+                        "success" => false,
+                        "message" => "Status pembayaran tidak valid"
+                    ]);
+                }
+
+                $where[] = "o.payment_status = ?";
                 $params[] = $_GET["payment_status"];
             }
 
@@ -294,12 +290,31 @@ try {
                     ]);
                 }
 
-                $conditions[] = "o.needs_delivery = ?";
+                $where[] = "o.needs_delivery = ?";
                 $params[] = (int) $_GET["needs_delivery"];
             }
 
-            if ($conditions) {
-                $sql .= " WHERE " . implode(" AND ", $conditions);
+            $sql = "
+                SELECT
+                    o.id,
+                    o.order_code,
+                    o.customer_id,
+                    c.name AS customer_name,
+                    c.phone AS customer_phone,
+                    o.created_by,
+                    o.received_at,
+                    o.completed_at,
+                    o.payment_status,
+                    o.needs_delivery
+                FROM orders o
+                INNER JOIN customers c
+                    ON c.id = o.customer_id
+                INNER JOIN users u
+                    ON u.id = o.created_by
+            ";
+
+            if (!empty($where)) {
+                $sql .= " WHERE " . implode(" AND ", $where);
             }
 
             $sql .= " ORDER BY o.id DESC";
@@ -307,148 +322,206 @@ try {
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
 
-            $data = $stmt->fetchAll();
+            $orders = $stmt->fetchAll();
+            $orders = array_map(function ($o) {
+                $o["needs_delivery"] = (bool) $o["needs_delivery"];
+                return $o;
+            }, $orders);
 
-            if (isset($_GET["id"]) || isset($_GET["order_code"])) {
-                if (!$data) {
-                    respond(404, [
-                        "success" => false,
-                        "message" => "Pesanan tidak ditemukan"
-                    ]);
-                }
-
-                respond(200, [
-                    "success" => true,
-                    "data" => $data[0]
-                ]);
-            }
-
-            respond(200, [
-                "success" => true,
-                "data" => $data
-            ]);
-
-        // ==========================================
-        // POST: TAMBAH PESANAN
-        // ==========================================
-        case "POST":
-
-            $order = validateOrderInput($input);
-
-            checkOrderRelations(
-                $pdo,
-                $order["customer_id"],
-                $order["created_by"]
-            );
-
-            $stmt = $pdo->prepare("
-                INSERT INTO orders (
-                    order_code,
-                    customer_id,
-                    created_by,
-                    description,
-                    received_at,
-                    ready_at,
-                    completed_at,
-                    total_amount,
-                    payment_status,
-                    needs_delivery
-                ) VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?, ?, ?)
-            ");
-
-            $stmt->execute([
-                $order["order_code"],
-                $order["customer_id"],
-                $order["created_by"],
-                $order["description"],
-                $order["received_at"],
-                $order["ready_at"],
-                $order["completed_at"],
-                $order["total_amount"],
-                $order["payment_status"],
-                $order["needs_delivery"]
-            ]);
-
-            $id = (int) $pdo->lastInsertId();
-
-            respond(201, [
-                "success" => true,
-                "message" => "Pesanan berhasil dibuat",
-                "data" => [
-                    "id" => $id,
-                    "order_code" => $order["order_code"]
-                ]
-            ]);
-
-        // ==========================================
-        // PUT: PERBARUI PESANAN
-        // ==========================================
-        case "PUT":
-
-            $order = validateOrderInput($input, true);
-
-            checkOrderRelations(
-                $pdo,
-                $order["customer_id"],
-                $order["created_by"]
-            );
-
-            $check = $pdo->prepare(
-                "SELECT id FROM orders WHERE id = ?"
-            );
-            $check->execute([$order["id"]]);
-
-            if (!$check->fetch()) {
+            if (isset($_GET["id"]) && empty($orders)) {
                 respond(404, [
                     "success" => false,
                     "message" => "Pesanan tidak ditemukan"
                 ]);
             }
 
-            $stmt = $pdo->prepare("
-                UPDATE orders SET
+            respond(200, [
+                "success" => true,
+                "data" => isset($_GET["id"])
+                    ? $orders[0]
+                    : $orders
+            ]);
+
+            break;
+
+        // ==========================================
+        // POST: TAMBAH PESANAN
+        // ==========================================
+        case "POST":
+
+            $order = validateOrderInput($input, $pdo);
+
+            // Jika received_at NULL, gunakan default database.
+            if ($order["received_at"] === null) {
+                $stmt = $pdo->prepare(
+                    "INSERT INTO orders (
+                        order_code,
+                        customer_id,
+                        created_by,
+                        completed_at,
+                        payment_status,
+                        needs_delivery
+                    ) VALUES (?, ?, ?, ?, ?, ?)"
+                );
+
+                $stmt->execute([
+                    $order["order_code"],
+                    $order["customer_id"],
+                    $order["created_by"],
+                    $order["completed_at"],
+                    $order["payment_status"],
+                    $order["needs_delivery"]
+                ]);
+            } else {
+                $stmt = $pdo->prepare(
+                    "INSERT INTO orders (
+                        order_code,
+                        customer_id,
+                        created_by,
+                        received_at,
+                        completed_at,
+                        payment_status,
+                        needs_delivery
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                );
+
+                $stmt->execute([
+                    $order["order_code"],
+                    $order["customer_id"],
+                    $order["created_by"],
+                    $order["received_at"],
+                    $order["completed_at"],
+                    $order["payment_status"],
+                    $order["needs_delivery"]
+                ]);
+            }
+
+            $id = (int) $pdo->lastInsertId();
+
+            respond(201, [
+                "success" => true,
+                "message" => "Pesanan berhasil ditambahkan",
+                "data" => [
+                    "id" => $id,
+                    "order_code" => $order["order_code"],
+                    "customer_id" => $order["customer_id"],
+                    "created_by" => $order["created_by"],
+                    "received_at" => $order["received_at"],
+                    "completed_at" => $order["completed_at"],
+                    "payment_status" => $order["payment_status"],
+                    "needs_delivery" => (bool) $order["needs_delivery"]
+                ]
+            ]);
+
+            break;
+
+        // ==========================================
+        // PUT: UBAH PESANAN
+        // ==========================================
+        case "PUT":
+
+            if (!is_array($input)) {
+                respond(400, [
+                    "success" => false,
+                    "message" => "Body JSON tidak valid"
+                ]);
+            }
+
+            $id = validateId($input["id"] ?? null);
+
+            if ($id === false) {
+                respond(400, [
+                    "success" => false,
+                    "message" => "ID pesanan tidak valid"
+                ]);
+            }
+
+            $check = $pdo->prepare(
+                "SELECT * FROM orders WHERE id = ?"
+            );
+            $check->execute([$id]);
+            $existingOrder = $check->fetch();
+
+            if (!$existingOrder) {
+                respond(404, [
+                    "success" => false,
+                    "message" => "Pesanan tidak ditemukan"
+                ]);
+            }
+
+            if (!isset($input["order_code"])) $input["order_code"] = $existingOrder["order_code"];
+            if (!isset($input["customer_id"])) $input["customer_id"] = $existingOrder["customer_id"];
+            if (!isset($input["created_by"])) $input["created_by"] = $existingOrder["created_by"];
+            if (!isset($input["received_at"])) $input["received_at"] = $existingOrder["received_at"];
+            if (!isset($input["payment_status"])) $input["payment_status"] = $existingOrder["payment_status"];
+            if (!isset($input["needs_delivery"])) $input["needs_delivery"] = $existingOrder["needs_delivery"];
+            if (!array_key_exists("completed_at", $input)) $input["completed_at"] = $existingOrder["completed_at"];
+
+            $order = validateOrderInput($input, $pdo);
+
+            // received_at wajib dipertahankan ketika PUT tidak menyertakannya.
+            if (!array_key_exists("received_at", $input)) {
+                $stmt = $pdo->prepare(
+                    "SELECT received_at FROM orders WHERE id = ?"
+                );
+                $stmt->execute([$id]);
+                $existingOrder = $stmt->fetch();
+
+                $order["received_at"] = $existingOrder["received_at"];
+            } elseif ($order["received_at"] === null) {
+                respond(400, [
+                    "success" => false,
+                    "message" => "received_at tidak boleh NULL saat memperbarui pesanan"
+                ]);
+            }
+
+            $stmt = $pdo->prepare(
+                "UPDATE orders
+                 SET
                     order_code = ?,
                     customer_id = ?,
                     created_by = ?,
-                    description = ?,
                     received_at = ?,
-                    ready_at = ?,
                     completed_at = ?,
-                    total_amount = ?,
                     payment_status = ?,
                     needs_delivery = ?
-                WHERE id = ?
-            ");
+                 WHERE id = ?"
+            );
 
             $stmt->execute([
                 $order["order_code"],
                 $order["customer_id"],
                 $order["created_by"],
-                $order["description"],
-                $order["received_at"] ?? date("Y-m-d H:i:s"),
-                $order["ready_at"],
+                $order["received_at"],
                 $order["completed_at"],
-                $order["total_amount"],
                 $order["payment_status"],
                 $order["needs_delivery"],
-                $order["id"]
+                $id
             ]);
 
             respond(200, [
                 "success" => true,
                 "message" => "Pesanan berhasil diperbarui",
                 "data" => [
-                    "id" => (int) $order["id"],
-                    "order_code" => $order["order_code"]
+                    "id" => $id,
+                    "order_code" => $order["order_code"],
+                    "customer_id" => $order["customer_id"],
+                    "created_by" => $order["created_by"],
+                    "received_at" => $order["received_at"],
+                    "completed_at" => $order["completed_at"],
+                    "payment_status" => $order["payment_status"],
+                    "needs_delivery" => (bool) $order["needs_delivery"]
                 ]
             ]);
+
+            break;
 
         // ==========================================
         // DELETE: HAPUS PESANAN
         // ==========================================
         case "DELETE":
 
-            $id = validId(
+            $id = validateId(
                 $_GET["id"] ?? ($input["id"] ?? null)
             );
 
@@ -459,14 +532,12 @@ try {
                 ]);
             }
 
-            $stmt = $pdo->prepare(
-                "SELECT id, order_code FROM orders WHERE id = ?"
+            $check = $pdo->prepare(
+                "SELECT id FROM orders WHERE id = ?"
             );
-            $stmt->execute([$id]);
+            $check->execute([$id]);
 
-            $order = $stmt->fetch();
-
-            if (!$order) {
+            if (!$check->fetch()) {
                 respond(404, [
                     "success" => false,
                     "message" => "Pesanan tidak ditemukan"
@@ -480,10 +551,14 @@ try {
 
             respond(200, [
                 "success" => true,
-                "message" => "Pesanan berhasil dihapus",
-                "data" => $order
+                "message" => "Pesanan berhasil dihapus"
             ]);
 
+            break;
+
+        // ==========================================
+        // METHOD TIDAK DIDUKUNG
+        // ==========================================
         default:
 
             header("Allow: GET, POST, PUT, DELETE, OPTIONS");
@@ -497,10 +572,11 @@ try {
 } catch (PDOException $e) {
     error_log($e->getMessage());
 
+    // Kode SQLSTATE 23000 umumnya menandakan UNIQUE/FK constraint.
     if ($e->getCode() === "23000") {
         respond(409, [
             "success" => false,
-            "message" => "Data duplikat atau melanggar relasi database"
+            "message" => "Kode pesanan duplikat atau data melanggar aturan relasi database"
         ]);
     }
 
@@ -508,12 +584,5 @@ try {
         "success" => false,
         "message" => "Terjadi kesalahan database"
     ]);
-
-} catch (Throwable $e) {
-    error_log($e->getMessage());
-
-    respond(500, [
-        "success" => false,
-        "message" => "Terjadi kesalahan server"
-    ]);
 }
+

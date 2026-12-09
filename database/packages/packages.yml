@@ -1,209 +1,200 @@
+
 api:
   name: Packages API
-  description: API untuk mengelola data paket laundry, termasuk nama paket, harga per kilogram, dan estimasi pengerjaan.
-  format: JSON
+  description: API untuk mengelola data paket layanan, termasuk mengambil, menambahkan, memperbarui, dan menghapus paket.
+  path: ""
+
+  headers:
+    Content-Type: application/json
+    Accept: application/json
+
+  methods:
+    - GET
+    - POST
+    - PUT
+    - DELETE
+    - OPTIONS
 
   endpoints:
     - name: Get Packages
       method: GET
-      path: ""
-      description: Mengambil seluruh paket atau satu paket berdasarkan ID.
-      auth: none
-      query:
-        id:
-          type: integer
-          required: false
-          description: ID paket. Jika diisi, hanya mengambil satu paket.
-      responses:
-        200:
-          description: Data paket berhasil diambil.
-          all_data:
-            success: true
-            data:
-              - id: 1
-                name: "Cuci Reguler"
-                price_per_kg: 7000
-                est_days: 3
-          single_data:
-            success: true
-            data:
-              id: 1
-              name: "Cuci Reguler"
-              price_per_kg: 7000
-              est_days: 3
-        400:
-          description: ID paket tidak valid.
+      description: Mengambil seluruh data paket atau satu paket berdasarkan ID.
+      parameters:
+        query:
+          - name: id
+            type: integer
+            required: false
+            description: ID paket yang ingin diambil.
+
+      response:
+        success:
+          status: 200
           body:
-            success: false
-            message: "ID paket tidak valid"
-        404:
-          description: Paket tidak ditemukan.
-          body:
-            success: false
-            message: "Paket tidak ditemukan"
+            success: true
+            data: "Object paket jika menggunakan ID, atau array paket jika tanpa ID."
+        errors:
+          - status: 400
+            message: ID paket tidak valid
+          - status: 404
+            message: Paket tidak ditemukan
 
     - name: Create Package
       method: POST
-      path: ""
-      description: Menambahkan paket laundry baru.
-      auth: none
-      headers:
-        Content-Type: application/json
+      description: Menambahkan paket layanan baru.
       body:
-        name:
-          type: string
-          required: true
-          description: Nama paket, tidak boleh kosong.
-        price_per_kg:
-          type: number
-          required: true
-          minimum: 0
-          maximum: 99999999.99
-          description: Harga layanan per kilogram.
-        est_days:
-          type: integer
-          required: true
-          minimum: 1
-          description: Estimasi waktu pengerjaan dalam hari.
-      responses:
-        201:
-          description: Paket berhasil ditambahkan.
+        required:
+          - name
+          - est_days
+          - "Salah satu dari price_per_kg atau price_per_clothes"
+        fields:
+          - name: name
+            type: string
+            required: true
+            max_length: 100
+            description: Nama paket.
+          - name: price_per_kg
+            type: number
+            required: false
+            nullable: true
+            min: 0
+            max: 99999999.99
+            description: Harga layanan per kilogram.
+          - name: price_per_clothes
+            type: number
+            required: false
+            nullable: true
+            min: 0
+            max: 99999999.99
+            description: Harga layanan per pakaian.
+          - name: est_days
+            type: integer
+            required: true
+            min: 1
+            description: Estimasi waktu pengerjaan dalam hari.
+
+      response:
+        success:
+          status: 201
           body:
             success: true
-            message: "Paket berhasil ditambahkan"
+            message: Paket berhasil ditambahkan
             data:
               id: 1
-              name: "Cuci Reguler"
+              name: Reguler
               price_per_kg: 7000
+              price_per_clothes: null
               est_days: 3
-        400:
-          description: JSON atau data tidak valid.
-          body:
-            success: false
-            message: "Nama, harga, atau estimasi hari tidak valid"
+        errors:
+          - status: 400
+            message: Body JSON tidak valid / Nama paket wajib diisi dan maksimal 100 karakter / Harga per kg atau harga per pakaian wajib diisi / Harga per kg tidak valid / Harga per pakaian tidak valid / Estimasi hari harus berupa bilangan bulat minimal 1
 
     - name: Update Package
       method: PUT
-      path: ""
-      description: Memperbarui seluruh data paket berdasarkan ID.
-      auth: none
-      headers:
-        Content-Type: application/json
+      description: Memperbarui data paket berdasarkan ID.
       body:
-        id:
-          type: integer
-          required: true
-          minimum: 1
-          description: ID paket yang akan diperbarui.
-        name:
-          type: string
-          required: true
-          description: Nama paket baru, tidak boleh kosong.
-        price_per_kg:
-          type: number
-          required: true
-          minimum: 0
-          maximum: 99999999.99
-          description: Harga baru per kilogram.
-        est_days:
-          type: integer
-          required: true
-          minimum: 1
-          description: Estimasi pengerjaan baru dalam hari.
-      responses:
-        200:
-          description: Paket berhasil diperbarui.
+        required:
+          - id
+          - name
+          - est_days
+          - "Salah satu dari price_per_kg atau price_per_clothes"
+        fields:
+          - name: id
+            type: integer
+            required: true
+            description: ID paket yang akan diperbarui.
+          - name: name
+            type: string
+            required: true
+            max_length: 100
+          - name: price_per_kg
+            type: number
+            required: false
+            nullable: true
+            min: 0
+            max: 99999999.99
+          - name: price_per_clothes
+            type: number
+            required: false
+            nullable: true
+            min: 0
+            max: 99999999.99
+          - name: est_days
+            type: integer
+            required: true
+            min: 1
+
+      response:
+        success:
+          status: 200
           body:
             success: true
-            message: "Paket berhasil diperbarui"
+            message: Paket berhasil diperbarui
             data:
               id: 1
-              name: "Cuci Express"
-              price_per_kg: 10000
-              est_days: 1
-        400:
-          description: ID atau data paket tidak valid.
-          body:
-            success: false
-            message: "ID, nama, harga, atau estimasi hari tidak valid"
-        404:
-          description: Paket tidak ditemukan.
-          body:
-            success: false
-            message: "Paket tidak ditemukan"
+              name: Reguler
+              price_per_kg: 7000
+              price_per_clothes: null
+              est_days: 3
+        errors:
+          - status: 400
+            message: Body JSON tidak valid / ID paket tidak valid / Validasi data paket gagal
+          - status: 404
+            message: Paket tidak ditemukan
 
     - name: Delete Package
       method: DELETE
-      path: ""
       description: Menghapus paket berdasarkan ID.
-      auth: none
-      query:
-        id:
-          type: integer
-          required: true
-          description: ID paket yang akan dihapus. Dapat dikirim melalui query atau JSON body.
+      parameters:
+        query:
+          - name: id
+            type: integer
+            required: false
+            description: ID paket yang akan dihapus. Dapat dikirim melalui query URL atau JSON body.
       body:
-        id:
-          type: integer
-          required: false
-          description: Alternatif pengiriman ID jika tidak menggunakan query parameter.
-      responses:
-        200:
-          description: Paket berhasil dihapus.
+        fields:
+          - name: id
+            type: integer
+            required: false
+            description: ID paket jika tidak dikirim melalui query URL.
+
+      response:
+        success:
+          status: 200
           body:
             success: true
-            message: "Paket berhasil dihapus"
-        400:
-          description: ID paket tidak valid.
-          body:
-            success: false
-            message: "ID paket tidak valid"
-        404:
-          description: Paket tidak ditemukan.
-          body:
-            success: false
-            message: "Paket tidak ditemukan"
+            message: Paket berhasil dihapus
+        errors:
+          - status: 400
+            message: ID paket tidak valid
+          - status: 404
+            message: Paket tidak ditemukan
+          - status: 409
+            message: Paket tidak dapat dihapus atau data melanggar aturan database
 
-  general:
-    content_type: application/json
-    supported_methods:
-      - GET
-      - POST
-      - PUT
-      - DELETE
-      - OPTIONS
-    cors:
-      allow_origin: "*"
-      allow_methods:
-        - GET
-        - POST
-        - PUT
-        - DELETE
-        - OPTIONS
-      allow_headers:
-        - Content-Type
-        - Authorization
-    error_responses:
-      400:
-        description: Request atau data tidak valid.
-      405:
-        description: Method tidak didukung.
-        allowed_methods:
-          - GET
-          - POST
-          - PUT
-          - DELETE
-          - OPTIONS
-      500:
-        description: Terjadi kesalahan database.
+  general_responses:
+    - status: 200
+      description: Operasi berhasil.
+    - status: 201
+      description: Paket berhasil ditambahkan.
+    - status: 400
+      description: Request atau input tidak valid.
+    - status: 404
+      description: Paket tidak ditemukan.
+    - status: 405
+      description: Method tidak didukung.
+    - status: 409
+      description: Data melanggar aturan database.
+    - status: 500
+      description: Terjadi kesalahan database.
 
   notes:
-    - GET tanpa ID mengembalikan seluruh paket, diurutkan berdasarkan ID terbaru.
-    - GET dengan ID mengembalikan satu paket.
-    - POST dan PUT memerlukan seluruh field yang didefinisikan pada body.
-    - PUT menggunakan ID dari JSON body, bukan query parameter.
-    - DELETE menerima ID melalui query parameter atau JSON body; query diprioritaskan jika tersedia.
-    - Harga harus berupa angka valid, tidak negatif, dan maksimal 99999999.99.
-    - Estimasi pengerjaan harus berupa bilangan bulat minimal 1 hari.
-    - OPTIONS digunakan untuk menangani CORS preflight.
-    - Tidak ada autentikasi yang diterapkan meskipun header Authorization diizinkan oleh CORS.
+    - name wajib diisi dan maksimal 100 karakter.
+    - price_per_kg dan price_per_clothes bersifat opsional secara individual, tetapi minimal salah satunya harus diisi.
+    - Harga dapat bernilai 0, tetapi tidak boleh negatif.
+    - Harga maksimal 99999999.99.
+    - Jika harga dikirim sebagai string kosong, nilainya diubah menjadi NULL.
+    - est_days wajib berupa bilangan bulat minimal 1.
+    - PUT memperbarui seluruh field paket, bukan pembaruan parsial.
+    - Jika salah satu field harga tidak dikirim saat PUT, nilainya menjadi NULL.
+    - DELETE dapat menerima ID melalui query URL atau JSON body.
+    - OPTIONS digunakan untuk kebutuhan CORS dan mengembalikan status 200.

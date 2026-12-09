@@ -1,7 +1,7 @@
 <?php
 
 $host = "localhost";
-$dbname = "bpp_laundry";
+$dbname = "keamanan_informasi";
 $username = "root";
 $password = "";
 

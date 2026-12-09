@@ -61,6 +61,11 @@ try {
 
         // CREATE: POST /users.php
         case "POST":
+            $countStmt = $pdo->query("SELECT COUNT(*) FROM users");
+            if ((int) $countStmt->fetchColumn() > 0) {
+                respond(409, ["message" => "Akun sudah ada. Aplikasi hanya mendukung 1 akun pengguna."]);
+            }
+
             $data = getInput();
 
             $name = trim($data["full_name"] ?? "");

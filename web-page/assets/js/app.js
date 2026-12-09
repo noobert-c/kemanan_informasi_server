@@ -10,17 +10,63 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
-  // Kirim OTP (simulasi) dengan hitung mundur
+  // Kirim OTP ke database dan aktifkan hitung mundur
   var otpBtn = document.getElementById('kirim-otp');
+  var waInput = document.getElementById('wa');
+  var otpInput = document.getElementById('otp');
+
   if (otpBtn) {
-    otpBtn.addEventListener('click', function () {
-      var s = 30;
+    otpBtn.addEventListener('click', async function () {
+      var waVal = waInput ? waInput.value.trim() : '';
+      if (!waVal) {
+        alert('Silakan isi nomor WhatsApp terlebih dahulu.');
+        if (waInput) waInput.focus();
+        return;
+      }
+
       otpBtn.disabled = true;
-      var t = setInterval(function () {
+      var originalText = otpBtn.textContent;
+      otpBtn.textContent = 'Mengirim…';
+
+      try {
+        var res = await fetch('kirim-otp.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wa: waVal })
+        });
+        var data = await res.json();
+
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Gagal mengirim OTP.');
+        }
+
+        // Tampilkan notifikasi dan otomatis isi atau beri tahu kode OTP
+        if (data.data && data.data.code) {
+          alert('Kode OTP Anda: ' + data.data.code + '\n(Kode ini juga telah tersimpan di database)');
+          if (otpInput && !otpInput.value) {
+            otpInput.placeholder = 'Kode: ' + data.data.code;
+          }
+        }
+
+        // Hitung mundur 30 detik untuk kirim ulang
+        var s = 30;
         otpBtn.textContent = 'Kirim ulang ' + s + 'd';
-        if (s-- <= 0) { clearInterval(t); otpBtn.disabled = false; otpBtn.textContent = 'Kirim OTP'; }
-      }, 1000);
-      otpBtn.textContent = 'Kirim ulang 30d';
+        var t = setInterval(function () {
+          s--;
+          if (s <= 0) {
+            clearInterval(t);
+            otpBtn.disabled = false;
+            otpBtn.textContent = 'Kirim OTP';
+          } else {
+            otpBtn.textContent = 'Kirim ulang ' + s + 'd';
+          }
+        }, 1000);
+
+      } catch (err) {
+        alert(err.message || 'Gagal mengirim kode OTP.');
+        otpBtn.disabled = false;
+        otpBtn.textContent = originalText;
+      }
     });
   }
 });

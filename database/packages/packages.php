@@ -19,11 +19,118 @@ if ($method === "OPTIONS") {
 // Baca JSON request body
 $input = json_decode(file_get_contents("php://input"), true);
 
+/**
+ * Mengirim response JSON dan menghentikan eksekusi.
+ */
+function respond($statusCode, $response)
+{
+    http_response_code($statusCode);
+    echo json_encode($response);
+    exit;
+}
+
+/**
+ * Validasi input paket.
+ * price_per_kg dan price_per_clothes boleh NULL,
+ * tetapi setidaknya salah satu harga harus diisi.
+ */
+function validatePackageInput($input)
+{
+    if (!is_array($input)) {
+        respond(400, [
+            "success" => false,
+            "message" => "Body JSON tidak valid"
+        ]);
+    }
+
+    $name = trim($input["name"] ?? "");
+    $pricePerKg = $input["price_per_kg"] ?? null;
+    $pricePerClothes = $input["price_per_clothes"] ?? null;
+    $days = $input["est_days"] ?? null;
+
+    // Validasi nama paket
+    if ($name === "" || mb_strlen($name) > 100) {
+        respond(400, [
+            "success" => false,
+            "message" => "Nama paket wajib diisi dan maksimal 100 karakter"
+        ]);
+    }
+
+    // Ubah string kosong menjadi NULL
+    if ($pricePerKg === "") {
+        $pricePerKg = null;
+    }
+
+    if ($pricePerClothes === "") {
+        $pricePerClothes = null;
+    }
+
+    // Minimal salah satu jenis harga yang diisi
+    if ($pricePerKg === null && $pricePerClothes === null) {
+        respond(400, [
+            "success" => false,
+            "message" => "Minimal salah satu harga harus diisi: per kg atau per pakaian"
+        ]);
+    }
+
+    // Validasi harga per kg jika diisi
+    if ($pricePerKg !== null) {
+        if (
+            !is_numeric($pricePerKg) ||
+            !is_finite((float) $pricePerKg) ||
+            (float) $pricePerKg < 0 ||
+            (float) $pricePerKg > 99999999.99
+        ) {
+            respond(400, [
+                "success" => false,
+                "message" => "Harga per kg tidak valid"
+            ]);
+        }
+
+        $pricePerKg = (float) $pricePerKg;
+    }
+
+    // Validasi harga per pakaian jika diisi
+    if ($pricePerClothes !== null) {
+        if (
+            !is_numeric($pricePerClothes) ||
+            !is_finite((float) $pricePerClothes) ||
+            (float) $pricePerClothes < 0 ||
+            (float) $pricePerClothes > 99999999.99
+        ) {
+            respond(400, [
+                "success" => false,
+                "message" => "Harga per pakaian tidak valid"
+            ]);
+        }
+
+        $pricePerClothes = (float) $pricePerClothes;
+    }
+
+    // Validasi estimasi hari
+    $days = filter_var($days, FILTER_VALIDATE_INT);
+
+    if ($days === false || $days < 1) {
+        respond(400, [
+            "success" => false,
+            "message" => "Estimasi hari harus berupa bilangan bulat minimal 1"
+        ]);
+    }
+
+    // Kembalikan data yang sudah divalidasi
+    return [
+        "name" => $name,
+        "price_per_kg" => $pricePerKg,
+        "price_per_clothes" => $pricePerClothes,
+        "est_days" => $days
+    ];
+}
+
 try {
     switch ($method) {
 
         // ==========================================
-        // GET: AMBIL SEMUA PAKET / PAKET BERDASARKAN ID
+        // GET: AMBIL SEMUA PAKET / BERDASARKAN ID
         // ==========================================
         case "GET":
 
@@ -31,16 +138,19 @@ try {
                 $id = filter_var($_GET["id"], FILTER_VALIDATE_INT);
 
                 if ($id === false || $id < 1) {
-                    http_response_code(400);
-                    echo json_encode([
+                    respond(400, [
                         "success" => false,
                         "message" => "ID paket tidak valid"
                     ]);
-                    exit;
                 }
 
                 $stmt = $pdo->prepare(
-                    "SELECT id, name, price_per_kg, est_days
+                    "SELECT
+                        id,
+                        name,
+                        price_per_kg,
+                        price_per_clothes,
+                        est_days
                      FROM packages
                      WHERE id = ?"
                 );
@@ -49,30 +159,33 @@ try {
                 $package = $stmt->fetch();
 
                 if (!$package) {
-                    http_response_code(404);
-                    echo json_encode([
+                    respond(404, [
                         "success" => false,
                         "message" => "Paket tidak ditemukan"
                     ]);
-                    exit;
                 }
 
-                echo json_encode([
+                respond(200, [
                     "success" => true,
                     "data" => $package
                 ]);
-            } else {
-                $stmt = $pdo->query(
-                    "SELECT id, name, price_per_kg, est_days
-                     FROM packages
-                     ORDER BY id DESC"
-                );
-
-                echo json_encode([
-                    "success" => true,
-                    "data" => $stmt->fetchAll()
-                ]);
             }
+
+            $stmt = $pdo->query(
+                "SELECT
+                    id,
+                    name,
+                    price_per_kg,
+                    price_per_clothes,
+                    est_days
+                 FROM packages
+                 ORDER BY id DESC"
+            );
+
+            respond(200, [
+                "success" => true,
+                "data" => $stmt->fetchAll()
+            ]);
 
             break;
 
@@ -81,58 +194,35 @@ try {
         // ==========================================
         case "POST":
 
-            if (!is_array($input)) {
-                http_response_code(400);
-                echo json_encode([
-                    "success" => false,
-                    "message" => "Body JSON tidak valid"
-                ]);
-                exit;
-            }
-
-            $name = trim($input["name"] ?? "");
-            $price = $input["price_per_kg"] ?? null;
-            $days = $input["est_days"] ?? null;
-
-            if (
-                $name === "" ||
-                !is_numeric($price) ||
-                !is_numeric($days) ||
-                !is_finite((float) $price) ||
-                (float) $price < 0 ||
-                (float) $price > 99999999.99 ||
-                filter_var($days, FILTER_VALIDATE_INT) === false ||
-                (int) $days < 1
-            ) {
-                http_response_code(400);
-                echo json_encode([
-                    "success" => false,
-                    "message" => "Nama, harga, atau estimasi hari tidak valid"
-                ]);
-                exit;
-            }
+            $package = validatePackageInput($input);
 
             $stmt = $pdo->prepare(
-                "INSERT INTO packages (name, price_per_kg, est_days)
-                 VALUES (?, ?, ?)"
+                "INSERT INTO packages (
+                    name,
+                    price_per_kg,
+                    price_per_clothes,
+                    est_days
+                ) VALUES (?, ?, ?, ?)"
             );
 
             $stmt->execute([
-                $name,
-                $price,
-                (int) $days
+                $package["name"],
+                $package["price_per_kg"],
+                $package["price_per_clothes"],
+                $package["est_days"]
             ]);
 
-            http_response_code(201);
+            $id = (int) $pdo->lastInsertId();
 
-            echo json_encode([
+            respond(201, [
                 "success" => true,
                 "message" => "Paket berhasil ditambahkan",
                 "data" => [
-                    "id" => (int) $pdo->lastInsertId(),
-                    "name" => $name,
-                    "price_per_kg" => (float) $price,
-                    "est_days" => (int) $days
+                    "id" => $id,
+                    "name" => $package["name"],
+                    "price_per_kg" => $package["price_per_kg"],
+                    "price_per_clothes" => $package["price_per_clothes"],
+                    "est_days" => $package["est_days"]
                 ]
             ]);
 
@@ -144,12 +234,10 @@ try {
         case "PUT":
 
             if (!is_array($input)) {
-                http_response_code(400);
-                echo json_encode([
+                respond(400, [
                     "success" => false,
                     "message" => "Body JSON tidak valid"
                 ]);
-                exit;
             }
 
             $id = filter_var(
@@ -157,64 +245,55 @@ try {
                 FILTER_VALIDATE_INT
             );
 
-            $name = trim($input["name"] ?? "");
-            $price = $input["price_per_kg"] ?? null;
-            $days = $input["est_days"] ?? null;
-
-            if (
-                $id === false ||
-                $id < 1 ||
-                $name === "" ||
-                !is_numeric($price) ||
-                !is_finite((float) $price) ||
-                (float) $price < 0 ||
-                (float) $price > 99999999.99 ||
-                filter_var($days, FILTER_VALIDATE_INT) === false ||
-                (int) $days < 1
-            ) {
-                http_response_code(400);
-                echo json_encode([
+            if ($id === false || $id === null || $id < 1) {
+                respond(400, [
                     "success" => false,
-                    "message" => "ID, nama, harga, atau estimasi hari tidak valid"
+                    "message" => "ID paket tidak valid"
                 ]);
-                exit;
             }
+
+            $package = validatePackageInput($input);
 
             $check = $pdo->prepare(
                 "SELECT id FROM packages WHERE id = ?"
             );
+
             $check->execute([$id]);
 
             if (!$check->fetch()) {
-                http_response_code(404);
-                echo json_encode([
+                respond(404, [
                     "success" => false,
                     "message" => "Paket tidak ditemukan"
                 ]);
-                exit;
             }
 
             $stmt = $pdo->prepare(
                 "UPDATE packages
-                 SET name = ?, price_per_kg = ?, est_days = ?
+                 SET
+                    name = ?,
+                    price_per_kg = ?,
+                    price_per_clothes = ?,
+                    est_days = ?
                  WHERE id = ?"
             );
 
             $stmt->execute([
-                $name,
-                $price,
-                (int) $days,
+                $package["name"],
+                $package["price_per_kg"],
+                $package["price_per_clothes"],
+                $package["est_days"],
                 $id
             ]);
 
-            echo json_encode([
+            respond(200, [
                 "success" => true,
                 "message" => "Paket berhasil diperbarui",
                 "data" => [
                     "id" => (int) $id,
-                    "name" => $name,
-                    "price_per_kg" => (float) $price,
-                    "est_days" => (int) $days
+                    "name" => $package["name"],
+                    "price_per_kg" => $package["price_per_kg"],
+                    "price_per_clothes" => $package["price_per_clothes"],
+                    "est_days" => $package["est_days"]
                 ]
             ]);
 
@@ -231,26 +310,23 @@ try {
             );
 
             if ($id === false || $id === null || $id < 1) {
-                http_response_code(400);
-                echo json_encode([
+                respond(400, [
                     "success" => false,
                     "message" => "ID paket tidak valid"
                 ]);
-                exit;
             }
 
             $check = $pdo->prepare(
                 "SELECT id FROM packages WHERE id = ?"
             );
+
             $check->execute([$id]);
 
             if (!$check->fetch()) {
-                http_response_code(404);
-                echo json_encode([
+                respond(404, [
                     "success" => false,
                     "message" => "Paket tidak ditemukan"
                 ]);
-                exit;
             }
 
             $stmt = $pdo->prepare(
@@ -259,7 +335,7 @@ try {
 
             $stmt->execute([$id]);
 
-            echo json_encode([
+            respond(200, [
                 "success" => true,
                 "message" => "Paket berhasil dihapus"
             ]);
@@ -272,23 +348,28 @@ try {
         default:
 
             header("Allow: GET, POST, PUT, DELETE, OPTIONS");
-            http_response_code(405);
 
-            echo json_encode([
+            respond(405, [
                 "success" => false,
                 "message" => "Method tidak didukung"
             ]);
-
-            break;
     }
 
 } catch (PDOException $e) {
     error_log($e->getMessage());
 
-    http_response_code(500);
+    // Tangani pelanggaran foreign key, jika tabel lain
+    // memiliki relasi ke packages.
+    if ($e->getCode() === "23000") {
+        respond(409, [
+            "success" => false,
+            "message" => "Paket tidak dapat dihapus atau data melanggar aturan database"
+        ]);
+    }
 
-    echo json_encode([
+    respond(500, [
         "success" => false,
         "message" => "Terjadi kesalahan database"
     ]);
 }
+
